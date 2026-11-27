@@ -21,6 +21,9 @@ import {
   Coins,
   Sparkles,
   Home,
+  Car,
+  Footprints,
+  Flame,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import {
@@ -36,42 +39,11 @@ import {
 } from '../../types';
 import { audio } from '../System/Audio';
 import { AvatarShopScreen } from './AvatarShopScreen';
-
-const SHOP_ITEMS: ShopItem[] = [
-  {
-    id: 'DOUBLE_JUMP',
-    name: 'DOBLE SALTO',
-    description: 'Salta una segunda vez en el aire para superar obstáculos altos.',
-    cost: 800,
-    icon: ArrowUpCircle,
-    oneTime: true,
-  },
-  {
-    id: 'MAX_LIFE',
-    name: 'VIDA MÁXIMA +1',
-    description: 'Añade permanentemente un corazón extra y te cura +1 vida.',
-    cost: 1200,
-    icon: Activity,
-  },
-  {
-    id: 'HEAL',
-    name: 'KIT DE REPARACIÓN',
-    description: 'Restaura 1 punto de vida al instante.',
-    cost: 700,
-    icon: PlusCircle,
-  },
-  {
-    id: 'IMMORTAL',
-    name: 'INMORTALIDAD',
-    description: 'Desbloquea escudo de invencibilidad de 5s.',
-    cost: 2200,
-    icon: Shield,
-    oneTime: true,
-  },
-];
+import { AvatarPreviewCanvas } from '../World/AvatarMesh';
 
 const ShopScreen: React.FC = () => {
   const playerCount = useStore((s) => s.playerCount);
+  const gameMode = useStore((s) => s.gameMode);
   const players = useStore((s) => s.players);
   const buyItem = useStore((s) => s.buyItem);
   const closeShop = useStore((s) => s.closeShop);
@@ -83,14 +55,53 @@ const ShopScreen: React.FC = () => {
   const buyerState = players[activeBuyer];
 
   useEffect(() => {
-    const pool = SHOP_ITEMS.filter((item) => {
+    const baseItems: ShopItem[] = [
+      {
+        id: 'DOUBLE_JUMP',
+        name: gameMode === 'racing' ? 'DOBLE IMPULSO' : 'DOBLE SALTO',
+        description:
+          gameMode === 'racing'
+            ? 'Propulsor hidráulico para realizar un segundo salto en el aire.'
+            : 'Salta una segunda vez en el aire para superar obstáculos altos.',
+        cost: 800,
+        icon: ArrowUpCircle,
+        oneTime: true,
+      },
+      {
+        id: 'MAX_LIFE',
+        name: 'VIDA MÁXIMA +1',
+        description: 'Añade permanentemente un corazón extra y te cura +1 vida.',
+        cost: 1200,
+        icon: Activity,
+      },
+      {
+        id: 'HEAL',
+        name: 'KIT DE REPARACIÓN',
+        description: 'Restaura 1 punto de vida al instante.',
+        cost: 700,
+        icon: PlusCircle,
+      },
+      {
+        id: 'IMMORTAL',
+        name: gameMode === 'racing' ? 'BLINDAJE TURBO' : 'INMORTALIDAD',
+        description:
+          gameMode === 'racing'
+            ? 'Extiende la duración del Turbo a 5s con escudo completo.'
+            : 'Desbloquea escudo de invencibilidad de 5s.',
+        cost: 2200,
+        icon: Shield,
+        oneTime: true,
+      },
+    ];
+
+    const pool = baseItems.filter((item) => {
       if (item.id === 'DOUBLE_JUMP' && buyerState.hasDoubleJump) return false;
       if (item.id === 'IMMORTAL' && buyerState.hasImmortality) return false;
       return true;
     });
     const shuffled = [...pool].sort(() => 0.5 - Math.random());
     setItems(shuffled.slice(0, 3));
-  }, [activeBuyer, buyerState.hasDoubleJump, buyerState.hasImmortality]);
+  }, [activeBuyer, buyerState.hasDoubleJump, buyerState.hasImmortality, gameMode]);
 
   const levelCfg = getLevelConfig(level);
 
@@ -189,20 +200,32 @@ interface PlayerScoreboardProps {
   label: string;
   accent: 'cyan' | 'pink';
   align: 'left' | 'right';
+  isRacing: boolean;
 }
 
-const PlayerScoreboard: React.FC<PlayerScoreboardProps> = ({ player, label, accent, align }) => {
+const PlayerScoreboard: React.FC<PlayerScoreboardProps> = ({
+  player,
+  label,
+  accent,
+  align,
+  isRacing,
+}) => {
   const isRight = align === 'right';
   const accentText = accent === 'cyan' ? 'text-cyan-400' : 'text-pink-400';
   const borderCol = accent === 'cyan' ? 'border-cyan-500/35' : 'border-pink-500/35';
+  const turboReady = player.turboCharge >= 30;
 
   return (
     <div
-      className={`bg-[#070217]/85 border ${borderCol} rounded-xl px-3.5 py-2.5 flex flex-col gap-1.5 min-w-[148px] md:min-w-[190px] ${
+      className={`bg-[#070217]/88 border ${borderCol} rounded-xl px-3.5 py-2.5 flex flex-col gap-1.5 min-w-[152px] md:min-w-[198px] ${
         isRight ? 'items-end text-right' : 'items-start text-left'
       }`}
     >
-      <div className={`flex items-center gap-2 w-full ${isRight ? 'flex-row-reverse' : 'flex-row'} justify-between`}>
+      <div
+        className={`flex items-center gap-2 w-full ${
+          isRight ? 'flex-row-reverse' : 'flex-row'
+        } justify-between`}
+      >
         <span className={`text-xs font-black font-cyber tracking-wider ${accentText}`}>{label}</span>
         {player.isEliminated ? (
           <span className="text-[11px] font-bold text-red-400 tracking-wide">ELIMINADO</span>
@@ -239,12 +262,51 @@ const PlayerScoreboard: React.FC<PlayerScoreboardProps> = ({ player, label, acce
           <Coins className="w-3 h-3" />+{player.coinsEarned}
         </span>
       </div>
+
+      {/* Racing Mode Turbo Gauge */}
+      {isRacing && !player.isEliminated && (
+        <div className="w-full pt-1">
+          <div
+            className={`flex items-center justify-between text-[10px] font-mono mb-0.5 ${
+              isRight ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            <span
+              className={`flex items-center gap-1 font-bold ${
+                player.isTurboActive
+                  ? 'text-cyan-300'
+                  : turboReady
+                  ? 'text-amber-300'
+                  : 'text-slate-400'
+              }`}
+            >
+              <Flame className="w-3 h-3" />
+              {player.isTurboActive ? 'TURBO ACTIVO' : turboReady ? 'TURBO LISTO' : 'TURBO'}
+            </span>
+            <span className="tabular-nums text-slate-300">{player.turboCharge}%</span>
+          </div>
+          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div
+              style={{ width: `${player.isTurboActive ? 100 : player.turboCharge}%` }}
+              className={`h-full transition-all duration-150 ${
+                player.isTurboActive
+                  ? 'bg-cyan-400'
+                  : turboReady
+                  ? 'bg-amber-400'
+                  : 'bg-slate-400'
+              }`}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
 
 export const HUD: React.FC = () => {
   const status = useStore((s) => s.status);
+  const gameMode = useStore((s) => s.gameMode);
+  const setGameMode = useStore((s) => s.setGameMode);
   const playerCount = useStore((s) => s.playerCount);
   const setPlayerCount = useStore((s) => s.setPlayerCount);
   const players = useStore((s) => s.players);
@@ -263,8 +325,6 @@ export const HUD: React.FC = () => {
   const returnToMenu = useStore((s) => s.returnToMenu);
   const openAvatarShop = useStore((s) => s.openAvatarShop);
 
-  const [coverError, setCoverError] = useState(false);
-
   const levelCfg = getLevelConfig(level);
   const wordChars = levelCfg.word.split('');
 
@@ -276,33 +336,34 @@ export const HUD: React.FC = () => {
     return <ShopScreen />;
   }
 
-  // --- INITIAL MENU ---
+  // --- INITIAL MENU (With Integrated 3D Preview + Mode & Player Selectors) ---
   if (status === GameStatus.MENU) {
     const p1Avatar = getAvatarById(equippedAvatarP1);
     const p2Avatar = getAvatarById(equippedAvatarP2);
 
     return (
-      <div className="absolute inset-0 flex items-center justify-center z-[100] bg-[#04000f]/85 p-4 pointer-events-auto overflow-y-auto">
-        <div className="relative w-full max-w-lg rounded-2xl overflow-hidden bg-[#0a041f] border border-white/15 shadow-[0_0_50px_rgba(0,229,255,0.16)]">
-          {/* Header Cover */}
-          <div className="relative w-full h-44 md:h-52 bg-gradient-to-br from-indigo-950 via-purple-950 to-[#060214] overflow-hidden">
-            {!coverError ? (
-              <img
-                src="https://www.gstatic.com/aistudio/starter-apps/gemini_runner/gemini_runner.png"
-                alt="Gemini Runner 2"
-                onError={() => setCoverError(true)}
-                className="w-full h-full object-cover object-center opacity-80"
-              />
-            ) : null}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0a041f] via-[#0a041f]/50 to-transparent" />
-            <div className="absolute bottom-4 left-6 right-6 flex items-end justify-between gap-4">
-              <div>
-                <div className="text-xs font-mono text-cyan-300 tracking-widest">6 NIVELES · CARRERA SYNTHWAVE</div>
-                <h1 className="text-2xl md:text-3xl font-black font-cyber text-white tracking-wide">
-                  GEMINI RUNNER 2
-                </h1>
+      <div className="absolute inset-0 flex items-center justify-center z-[100] bg-[#04000f]/75 p-3 md:p-6 pointer-events-auto overflow-y-auto">
+        <div className="w-full max-w-5xl rounded-2xl overflow-hidden bg-[#0a041f]/95 border border-white/15 shadow-[0_0_50px_rgba(0,229,255,0.18)]">
+          {/* Top Brand Bar */}
+          <div className="px-5 md:px-7 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-indigo-950/70 via-[#0a041f] to-purple-950/60">
+            <div>
+              <div className="text-[11px] font-mono text-cyan-300 tracking-widest">
+                6 NIVELES PROGRESIVOS · PISTA EN VIVO
               </div>
-              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/70 border border-amber-400/30 shrink-0">
+              <h1 className="text-2xl md:text-3xl font-black font-cyber text-white tracking-wide">
+                GEMINI RUNNER 2
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-4 text-xs text-slate-300">
+              <span>
+                Mejor nivel: <strong className="text-white tabular-nums">{highestLevel}/{MAX_LEVEL}</strong>
+              </span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <span>
+                Récord: <strong className="text-cyan-300 tabular-nums">{highScore.toLocaleString()} pts</strong>
+              </span>
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/30">
                 <Coins className="w-4 h-4 text-amber-400" />
                 <span className="text-sm font-black font-mono tabular-nums text-amber-300">
                   {coins.toLocaleString()}
@@ -311,98 +372,175 @@ export const HUD: React.FC = () => {
             </div>
           </div>
 
-          {/* Menu Body */}
-          <div className="p-6 flex flex-col gap-5">
-            {/* Persistent Stats Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 pb-3 border-b border-white/10">
-              <span>
-                Mejor nivel: <strong className="text-white tabular-nums">{highestLevel}/{MAX_LEVEL}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>
-                Récord: <strong className="text-cyan-300 tabular-nums">{highScore.toLocaleString()} pts</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>
-                Avatar P1: <strong className="text-white">{p1Avatar.name}</strong>
-              </span>
-            </div>
+          {/* Two-Column Menu Content */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 p-5 md:p-6 items-stretch">
+            {/* Left Column: Mode + Players + Controls + CTAs */}
+            <div className="lg:col-span-7 flex flex-col justify-between gap-4">
+              {/* Game Mode Selector: Runner vs Carreras */}
+              <div>
+                <div className="text-xs font-semibold text-slate-400 mb-2">MODO DE JUEGO</div>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-white/5 border border-white/10 rounded-xl">
+                  <button
+                    onClick={() => setGameMode('runner')}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
+                      gameMode === 'runner'
+                        ? 'bg-cyan-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Footprints className="w-4 h-4" />
+                    Modo Runner
+                  </button>
+                  <button
+                    onClick={() => setGameMode('racing')}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
+                      gameMode === 'racing'
+                        ? 'bg-amber-400 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Car className="w-4 h-4" />
+                    Modo Carreras (Autos)
+                  </button>
+                </div>
+              </div>
 
-            {/* 1P / 2P Mode Selector */}
-            <div>
-              <div className="text-xs font-semibold text-slate-400 mb-2">MODO DE JUEGO</div>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-white/5 border border-white/10 rounded-xl">
+              {/* Player Count Selector: 1P vs 2P */}
+              <div>
+                <div className="text-xs font-semibold text-slate-400 mb-2">JUGADORES</div>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-white/5 border border-white/10 rounded-xl">
+                  <button
+                    onClick={() => setPlayerCount(1)}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
+                      playerCount === 1
+                        ? 'bg-cyan-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <User className="w-4 h-4" />
+                    1 Jugador
+                  </button>
+                  <button
+                    onClick={() => setPlayerCount(2)}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
+                      playerCount === 2
+                        ? 'bg-pink-500 text-white shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    2 Jugadores
+                  </button>
+                </div>
+              </div>
+
+              {/* Controls Legend */}
+              <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3.5 text-xs text-slate-300 space-y-2">
+                {playerCount === 1 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-cyan-300">
+                      Controles P1 ({gameMode === 'racing' ? p1Avatar.carName : p1Avatar.name})
+                    </span>
+                    <span className="font-mono text-slate-200">
+                      {gameMode === 'racing'
+                        ? '←/→ o A/D derrapar · ↑/W saltar · Espacio turbo'
+                        : '←/→ o A/D mover · ↑/W saltar · Espacio escudo'}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-cyan-300">
+                        P1 ({gameMode === 'racing' ? p1Avatar.carName : p1Avatar.name})
+                      </span>
+                      <span className="font-mono text-slate-200">
+                        {gameMode === 'racing'
+                          ? 'A/D derrapar · W saltar · S/E turbo'
+                          : 'A/D mover · W saltar · S/E escudo'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                      <span className="font-bold text-pink-400">
+                        P2 ({gameMode === 'racing' ? p2Avatar.carName : p2Avatar.name})
+                      </span>
+                      <span className="font-mono text-slate-200">
+                        {gameMode === 'racing'
+                          ? '←/→ derrapar · ↑ saltar · ↓/Enter turbo'
+                          : '←/→ mover · ↑ saltar · ↓/Enter escudo'}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {gameMode === 'racing' && (
+                  <div className="pt-1.5 border-t border-white/10 text-[11px] text-amber-300/90">
+                    Circuito Turbo: usa rampas para saltar obstáculos, derrapa en cada carril y activa Turbo al 30%+.
+                  </div>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div className="flex flex-col sm:flex-row gap-3 pt-1">
                 <button
-                  onClick={() => setPlayerCount(1)}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
-                    playerCount === 1
-                      ? 'bg-cyan-500 text-slate-950 shadow-sm'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
+                  onClick={() => {
+                    audio.init();
+                    startGame();
+                  }}
+                  className="flex-1 py-3.5 px-6 bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 text-white font-black text-base rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_0_24px_rgba(6,182,212,0.3)]"
                 >
-                  <User className="w-4 h-4" />
-                  1 Jugador
+                  <Play className="w-5 h-5 fill-white" />
+                  {gameMode === 'racing' ? 'INICIAR CARRERA DE AUTOS' : 'INICIAR CARRERA'}
                 </button>
+
                 <button
-                  onClick={() => setPlayerCount(2)}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-sm font-bold transition-all whitespace-nowrap ${
-                    playerCount === 2
-                      ? 'bg-pink-500 text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
+                  onClick={() => {
+                    audio.init();
+                    openAvatarShop();
+                  }}
+                  className="py-3.5 px-5 bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <Users className="w-4 h-4" />
-                  2 Jugadores
+                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  TIENDA DE AVATARES
                 </button>
               </div>
             </div>
 
-            {/* Controls Legend */}
-            <div className="bg-white/[0.03] border border-white/10 rounded-xl p-3.5 text-xs text-slate-300 space-y-1.5">
-              {playerCount === 1 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-cyan-300">Controles P1</span>
-                  <span className="font-mono text-slate-200">
-                    ←/→ o A/D mover · ↑/W saltar · Espacio escudo
+            {/* Right Column: Always-Visible 3D Preview of P1 (& P2) */}
+            <div className="lg:col-span-5 bg-white/[0.03] border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-white">
+                  Vista previa 3D · {gameMode === 'racing' ? 'Vehículos' : 'Avatares'}
+                </span>
+                <button
+                  onClick={() => {
+                    audio.init();
+                    openAvatarShop();
+                  }}
+                  className="text-cyan-300 hover:text-cyan-200 font-semibold transition-colors whitespace-nowrap"
+                >
+                  Cambiar estilos →
+                </button>
+              </div>
+
+              <AvatarPreviewCanvas
+                avatarId={equippedAvatarP1}
+                avatarIdP2={equippedAvatarP2}
+                showBothPlayers={playerCount === 2}
+                mode={gameMode}
+                className="w-full h-52 md:h-60 lg:h-64"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 pt-1">
+                <span>
+                  <strong className="text-cyan-300">P1:</strong>{' '}
+                  {gameMode === 'racing' ? p1Avatar.carName : p1Avatar.name}
+                </span>
+                {playerCount === 2 && (
+                  <span>
+                    <strong className="text-pink-400">P2:</strong>{' '}
+                    {gameMode === 'racing' ? p2Avatar.carName : p2Avatar.name}
                   </span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-cyan-300">P1 ({p1Avatar.name})</span>
-                    <span className="font-mono text-slate-200">A / D mover · W saltar · S/E escudo</span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
-                    <span className="font-bold text-pink-400">P2 ({p2Avatar.name})</span>
-                    <span className="font-mono text-slate-200">← / → mover · ↑ saltar · ↓/Enter escudo</span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Primary & Secondary Actions */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button
-                onClick={() => {
-                  audio.init();
-                  startGame();
-                }}
-                className="flex-1 py-3.5 px-6 bg-gradient-to-r from-cyan-500 to-blue-600 hover:brightness-110 text-white font-black text-base rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_0_24px_rgba(6,182,212,0.3)]"
-              >
-                <Play className="w-5 h-5 fill-white" />
-                INICIAR CARRERA
-              </button>
-
-              <button
-                onClick={() => {
-                  audio.init();
-                  openAvatarShop();
-                }}
-                className="py-3.5 px-5 bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4 text-amber-300" />
-                TIENDA DE AVATARES
-              </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -439,7 +577,9 @@ export const HUD: React.FC = () => {
           <p className="text-cyan-300 text-sm font-mono mb-6 text-center">
             {isVictory
               ? `Has superado los ${MAX_LEVEL} niveles hasta SINGULARIDAD`
-              : `Nivel ${level} de ${MAX_LEVEL} · Palabra: ${levelCfg.word}`}
+              : `Nivel ${level} de ${MAX_LEVEL} · Palabra: ${levelCfg.word} · ${
+                  gameMode === 'racing' ? 'Modo Carreras' : 'Modo Runner'
+                }`}
           </p>
 
           {winnerText && (
@@ -490,6 +630,7 @@ export const HUD: React.FC = () => {
               {(['p1', 'p2'] as PlayerId[]).map((pid) => {
                 const p = players[pid];
                 const isP1 = pid === 'p1';
+                const av = getAvatarById(isP1 ? equippedAvatarP1 : equippedAvatarP2);
                 return (
                   <div
                     key={pid}
@@ -506,7 +647,7 @@ export const HUD: React.FC = () => {
                         JUGADOR {isP1 ? '1 (P1)' : '2 (P2)'}
                       </span>
                       <span className="text-xs text-slate-400 font-mono">
-                        {getAvatarById(isP1 ? equippedAvatarP1 : equippedAvatarP2).name}
+                        {gameMode === 'racing' ? av.carName : av.name}
                       </span>
                     </div>
                     <div className="text-3xl font-black font-cyber tabular-nums text-white mb-3">
@@ -558,20 +699,34 @@ export const HUD: React.FC = () => {
     );
   }
 
-  // --- IN-GAME HUD (1P & 2P) ---
+  // --- IN-GAME HUD (1P & 2P, Runner & Racing) ---
   const anyImmortalP1 = players.p1.isImmortalityActive;
   const anyImmortalP2 = playerCount === 2 && players.p2.isImmortalityActive;
+  const anyTurbo =
+    gameMode === 'racing' &&
+    (players.p1.isTurboActive || (playerCount === 2 && players.p2.isTurboActive));
+  const displayedSpeed = speed * (anyTurbo ? 1.42 : 1.0);
   const compactTiles = wordChars.length >= 9;
 
   return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 md:p-6 z-50">
+    <div
+      className={`absolute inset-0 pointer-events-none flex flex-col justify-between p-3 md:p-6 z-50 transition-shadow duration-300 ${
+        anyTurbo ? 'shadow-[inset_0_0_80px_rgba(0,229,255,0.28)]' : ''
+      }`}
+    >
       {/* Top Bar: Independent P1 & P2 Scoreboards + Center Level */}
       <div className="flex justify-between items-start gap-2 w-full">
-        <PlayerScoreboard player={players.p1} label="P1" accent="cyan" align="left" />
+        <PlayerScoreboard
+          player={players.p1}
+          label="P1"
+          accent="cyan"
+          align="left"
+          isRacing={gameMode === 'racing'}
+        />
 
         {/* Center Level & Target Word */}
-        <div className="flex flex-col items-center gap-2.5 mx-auto">
-          <div className="bg-[#070217]/85 border border-purple-500/40 px-3.5 py-1 rounded-lg text-xs md:text-sm font-mono font-bold text-purple-200 whitespace-nowrap">
+        <div className="flex flex-col items-center gap-2 mx-auto">
+          <div className="bg-[#070217]/88 border border-purple-500/40 px-3.5 py-1 rounded-lg text-xs md:text-sm font-mono font-bold text-purple-200 whitespace-nowrap">
             NIVEL {level} / {MAX_LEVEL} · {levelCfg.subtitle}
           </div>
 
@@ -590,7 +745,9 @@ export const HUD: React.FC = () => {
                     backgroundColor: isCollected ? color : 'rgba(7, 2, 23, 0.88)',
                   }}
                   className={`${
-                    compactTiles ? 'w-6 h-8 md:w-8 md:h-10 text-xs md:text-base' : 'w-7 h-9 md:w-9 md:h-11 text-sm md:text-lg'
+                    compactTiles
+                      ? 'w-6 h-8 md:w-8 md:h-10 text-xs md:text-base'
+                      : 'w-7 h-9 md:w-9 md:h-11 text-sm md:text-lg'
                   } flex items-center justify-center border-2 font-black font-cyber rounded-md transition-all duration-300`}
                 >
                   {char}
@@ -608,9 +765,15 @@ export const HUD: React.FC = () => {
         </div>
 
         {playerCount === 2 ? (
-          <PlayerScoreboard player={players.p2} label="P2" accent="pink" align="right" />
+          <PlayerScoreboard
+            player={players.p2}
+            label="P2"
+            accent="pink"
+            align="right"
+            isRacing={gameMode === 'racing'}
+          />
         ) : (
-          <div className="bg-[#070217]/85 border border-white/15 rounded-xl px-3.5 py-2.5 flex flex-col items-end gap-1 min-w-[120px]">
+          <div className="bg-[#070217]/88 border border-white/15 rounded-xl px-3.5 py-2.5 flex flex-col items-end gap-1 min-w-[120px]">
             <span className="text-[11px] font-mono text-slate-400">BANCO TOTAL</span>
             <span className="text-base md:text-lg font-black font-mono tabular-nums text-amber-300 flex items-center gap-1.5">
               <Coins className="w-4 h-4 text-amber-400" />
@@ -623,19 +786,32 @@ export const HUD: React.FC = () => {
       {/* Bottom Status Bar */}
       <div className="w-full flex items-end justify-between gap-4">
         {playerCount === 2 ? (
-          <div className="hidden md:flex items-center gap-3 text-[11px] font-mono text-slate-300 bg-[#070217]/80 border border-white/10 px-3 py-1.5 rounded-lg">
-            <span className="text-cyan-300 font-bold">P1: A/D · W · S</span>
+          <div className="hidden md:flex items-center gap-3 text-[11px] font-mono text-slate-300 bg-[#070217]/85 border border-white/10 px-3 py-1.5 rounded-lg">
+            <span className="text-cyan-300 font-bold">
+              P1: A/D · W · {gameMode === 'racing' ? 'S/E Turbo' : 'S/E'}
+            </span>
             <span className="text-slate-600">|</span>
-            <span className="text-pink-400 font-bold">P2: ←/→ · ↑ · ↓</span>
+            <span className="text-pink-400 font-bold">
+              P2: ←/→ · ↑ · {gameMode === 'racing' ? '↓/Enter Turbo' : '↓/Enter'}
+            </span>
+          </div>
+        ) : gameMode === 'racing' ? (
+          <div className="hidden md:flex items-center gap-2 text-[11px] font-mono text-amber-200/90 bg-[#070217]/85 border border-amber-400/25 px-3 py-1.5 rounded-lg">
+            <Flame className="w-3.5 h-3.5 text-amber-400" />
+            <span>Espacio / Enter para activar Turbo · Usa rampas para saltar</span>
           </div>
         ) : (
           <div />
         )}
 
-        <div className="flex items-center gap-2 text-cyan-400 bg-[#070217]/80 border border-cyan-500/25 px-3 py-1.5 rounded-lg">
+        <div
+          className={`flex items-center gap-2 bg-[#070217]/85 border px-3 py-1.5 rounded-lg ${
+            anyTurbo ? 'text-amber-300 border-amber-400/50' : 'text-cyan-400 border-cyan-500/25'
+          }`}
+        >
           <Zap className="w-4 h-4" />
           <span className="font-mono text-xs md:text-sm tabular-nums">
-            VELOCIDAD {Math.round((speed / RUN_SPEED_BASE) * 100)}%
+            VELOCIDAD {Math.round((displayedSpeed / RUN_SPEED_BASE) * 100)}%
           </span>
         </div>
       </div>

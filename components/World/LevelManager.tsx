@@ -30,6 +30,11 @@ const OBSTACLE_RING_GEO = new THREE.RingGeometry(0.6, 0.9, 6);
 
 const GEM_GEOMETRY = new THREE.IcosahedronGeometry(0.3, 0);
 
+// Racing Ramp Geometries
+const RAMP_SLOPE_GEO = new THREE.BoxGeometry(1.75, 0.14, 3.2);
+const RAMP_RAIL_GEO = new THREE.BoxGeometry(0.1, 0.22, 3.2);
+const RAMP_CHEVRON_GEO = new THREE.ConeGeometry(0.35, 0.5, 3);
+
 // Alien Geometries
 const ALIEN_BODY_GEO = new THREE.CylinderGeometry(0.6, 0.3, 0.3, 8);
 const ALIEN_DOME_GEO = new THREE.SphereGeometry(0.4, 16, 16, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -82,7 +87,7 @@ const ParticleSystem: React.FC = () => {
     const handleExplosion = (e: CustomEvent) => {
       const { position, color } = e.detail;
       let spawned = 0;
-      const burstAmount = 40;
+      const burstAmount = 36;
 
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         const p = particles[i];
@@ -162,9 +167,11 @@ const getRandomLane = (laneCount: number) => {
 
 export const LevelManager: React.FC = () => {
   const status = useStore((s) => s.status);
+  const gameMode = useStore((s) => s.gameMode);
   const speed = useStore((s) => s.speed);
   const collectGem = useStore((s) => s.collectGem);
   const collectLetter = useStore((s) => s.collectLetter);
+  const triggerRampBoost = useStore((s) => s.triggerRampBoost);
   const collectedLetters = useStore((s) => s.collectedLetters);
   const laneCount = useStore((s) => s.laneCount);
   const playerCount = useStore((s) => s.playerCount);
@@ -235,19 +242,23 @@ export const LevelManager: React.FC = () => {
     if (status !== GameStatus.PLAYING) return;
 
     const safeDelta = Math.min(delta, 0.05);
-    const dist = speed * safeDelta;
+    const anyTurbo =
+      gameMode === 'racing' &&
+      (players.p1.isTurboActive || (playerCount === 2 && players.p2.isTurboActive));
+    const effectiveSpeed = speed * (anyTurbo ? 1.42 : 1.0);
+    const dist = effectiveSpeed * safeDelta;
     distanceTraveled.current += dist;
 
     let hasChanges = false;
 
-    const activePlayers: Array<{ id: PlayerId; pos: THREE.Vector3 }> = [];
+    const activePlayers: Array<{ id: PlayerId; pos: THREE.Vector3; isTurbo: boolean }> = [];
     if (!players.p1.isEliminated && p1ObjRef.current) {
       p1ObjRef.current.getWorldPosition(_p1WorldPos);
-      activePlayers.push({ id: 'p1', pos: _p1WorldPos });
+      activePlayers.push({ id: 'p1', pos: _p1WorldPos, isTurbo: players.p1.isTurboActive });
     }
     if (playerCount === 2 && !players.p2.isEliminated && p2ObjRef.current) {
       p2ObjRef.current.getWorldPosition(_p2WorldPos);
-      activePlayers.push({ id: 'p2', pos: _p2WorldPos });
+      activePlayers.push({ id: 'p2', pos: _p2WorldPos, isTurbo: players.p2.isTurboActive });
     }
 
     const levelCfg = getLevelConfig(level);
@@ -298,7 +309,7 @@ export const LevelManager: React.FC = () => {
             }
           }
         } else {
-          const zThreshold = 2.0;
+          const zThreshold = obj.type === ObjectType.RAMP ? 2.2 : 2.0;
 
           for (const ap of activePlayers) {
             if (!obj.active) break;
@@ -307,7 +318,20 @@ export const LevelManager: React.FC = () => {
             if (!inZZone) continue;
 
             const dx = Math.abs(obj.position[0] - ap.pos.x);
-            if (dx >= 0.9) continue;
+            if (dx >= 1.0) continue;
+
+            if (obj.type === ObjectType.RAMP) {
+              if (ap.pos.y < 0.75) {
+                window.dispatchEvent(new Event(`player-ramp-${ap.id}`));
+                triggerRampBoost(ap.id);
+                window.dispatchEvent(
+                  new CustomEvent('particle-burst', {
+                    detail: { position: [obj.position[0], 0.5, obj.position[2]], color: '#00ffff' },
+                  })
+                );
+              }
+              continue;
+            }
 
             const isDamageSource =
               obj.type === ObjectType.OBSTACLE ||
@@ -316,7 +340,7 @@ export const LevelManager: React.FC = () => {
 
             if (isDamageSource) {
               const playerBottom = ap.pos.y;
-              const playerTop = ap.pos.y + 1.8;
+              const playerTop = ap.pos.y + (gameMode === 'racing' ? 1.15 : 1.8);
 
               let objBottom = obj.position[1] - 0.5;
               let objTop = obj.position[1] + 0.5;
@@ -331,21 +355,32 @@ export const LevelManager: React.FC = () => {
 
               const isHit = playerBottom < objTop && playerTop > objBottom;
               if (isHit) {
-                window.dispatchEvent(new Event(`player-hit-${ap.id}`));
-                obj.active = false;
-                hasChanges = true;
-
-                if (obj.type === ObjectType.MISSILE) {
+                if (ap.isTurbo && gameMode === 'racing') {
+                  // Turbo smashes obstacles cleanly!
+                  obj.active = false;
+                  hasChanges = true;
                   window.dispatchEvent(
                     new CustomEvent('particle-burst', {
-                      detail: { position: obj.position, color: '#ff4400' },
+                      detail: { position: obj.position, color: '#00ffff' },
                     })
                   );
+                } else {
+                  window.dispatchEvent(new Event(`player-hit-${ap.id}`));
+                  obj.active = false;
+                  hasChanges = true;
+
+                  if (obj.type === ObjectType.MISSILE) {
+                    window.dispatchEvent(
+                      new CustomEvent('particle-burst', {
+                        detail: { position: obj.position, color: '#ff4400' },
+                      })
+                    );
+                  }
                 }
               }
             } else {
               const dy = Math.abs(obj.position[1] - ap.pos.y);
-              if (dy < 2.5) {
+              if (dy < 2.8) {
                 if (obj.type === ObjectType.GEM) {
                   collectGem(ap.id, obj.points || 50);
                   audio.playGemCollect();
@@ -385,7 +420,7 @@ export const LevelManager: React.FC = () => {
       keptObjects.push(...newSpawns);
     }
 
-    // 2. Spawning Logic (Progressive by Level)
+    // 2. Spawning Logic
     let furthestZ = -20;
     const staticObjects = keptObjects.filter((o) => o.type !== ObjectType.MISSILE);
     if (staticObjects.length > 0) {
@@ -393,7 +428,7 @@ export const LevelManager: React.FC = () => {
     }
 
     if (furthestZ > -SPAWN_DISTANCE) {
-      const minGap = Math.max(10, 12 + speed * 0.36);
+      const minGap = Math.max(10, 12 + effectiveSpeed * 0.34);
       const spawnZ = Math.min(furthestZ - minGap, -SPAWN_DISTANCE);
 
       const isLetterDue = distanceTraveled.current >= nextLetterDistance.current;
@@ -431,6 +466,26 @@ export const LevelManager: React.FC = () => {
           });
           hasChanges = true;
         }
+      } else if (gameMode === 'racing' && Math.random() < 0.14) {
+        // Spawn Racing Ramp + Airborne Gem!
+        const lane = getRandomLane(laneCount);
+        const laneX = lane * LANE_WIDTH;
+        keptObjects.push({
+          id: uuidv4(),
+          type: ObjectType.RAMP,
+          position: [laneX, 0.28, spawnZ],
+          active: true,
+          color: '#00e5ff',
+        });
+        keptObjects.push({
+          id: uuidv4(),
+          type: ObjectType.GEM,
+          position: [laneX, 2.7, spawnZ - 5.5],
+          active: true,
+          color: '#ffd700',
+          points: 100,
+        });
+        hasChanges = true;
       } else if (Math.random() > 0.08) {
         const isObstacle = Math.random() < levelCfg.obstacleChance;
 
@@ -502,7 +557,6 @@ export const LevelManager: React.FC = () => {
             }
           }
         } else {
-          // Ground Gem Spawning (Spawn 2 in 2P mode occasionally so both players can race for gems)
           const gemCount = playerCount === 2 && Math.random() < 0.5 ? 2 : 1;
           const usedLanes = new Set<number>();
           for (let g = 0; g < gemCount; g++) {
@@ -556,6 +610,8 @@ const GameEntity: React.FC<{ data: GameObject }> = React.memo(({ data }) => {
 
       if (data.type === ObjectType.SHOP_PORTAL) {
         visualRef.current.scale.setScalar(1 + Math.sin(state.clock.elapsedTime * 2) * 0.02);
+      } else if (data.type === ObjectType.RAMP) {
+        visualRef.current.position.y = baseHeight;
       } else if (data.type === ObjectType.MISSILE) {
         visualRef.current.rotation.z += delta * 20;
         visualRef.current.position.y = baseHeight;
@@ -580,7 +636,7 @@ const GameEntity: React.FC<{ data: GameObject }> = React.memo(({ data }) => {
   const shadowGeo = useMemo(() => {
     if (data.type === ObjectType.LETTER) return SHADOW_LETTER_GEO;
     if (data.type === ObjectType.GEM) return SHADOW_GEM_GEO;
-    if (data.type === ObjectType.SHOP_PORTAL) return null;
+    if (data.type === ObjectType.SHOP_PORTAL || data.type === ObjectType.RAMP) return null;
     if (data.type === ObjectType.ALIEN) return SHADOW_ALIEN_GEO;
     if (data.type === ObjectType.MISSILE) return SHADOW_MISSILE_GEO;
     return SHADOW_DEFAULT_GEO;
@@ -619,6 +675,27 @@ const GameEntity: React.FC<{ data: GameObject }> = React.memo(({ data }) => {
               scale={[laneCount * LANE_WIDTH, 1, 1]}
             >
               <meshBasicMaterial color="#00ffff" transparent opacity={0.3} />
+            </mesh>
+          </group>
+        )}
+
+        {/* --- RACING JUMP RAMP --- */}
+        {data.type === ObjectType.RAMP && (
+          <group rotation={[0.24, 0, 0]}>
+            <mesh geometry={RAMP_SLOPE_GEO}>
+              <meshStandardMaterial color="#0f172a" metalness={0.75} roughness={0.25} />
+            </mesh>
+            <mesh position={[-0.86, 0.08, 0]} geometry={RAMP_RAIL_GEO}>
+              <meshBasicMaterial color="#00ffff" />
+            </mesh>
+            <mesh position={[0.86, 0.08, 0]} geometry={RAMP_RAIL_GEO}>
+              <meshBasicMaterial color="#00ffff" />
+            </mesh>
+            <mesh position={[0, 0.1, 0.65]} rotation={[-Math.PI / 2, 0, 0]} geometry={RAMP_CHEVRON_GEO}>
+              <meshBasicMaterial color="#ffea00" />
+            </mesh>
+            <mesh position={[0, 0.1, -0.45]} rotation={[-Math.PI / 2, 0, 0]} geometry={RAMP_CHEVRON_GEO}>
+              <meshBasicMaterial color="#00ffff" />
             </mesh>
           </group>
         )}

@@ -5,6 +5,7 @@
 
 export type PlayerId = 'p1' | 'p2';
 export type PlayerCount = 1 | 2;
+export type GameMode = 'runner' | 'racing';
 
 export enum GameStatus {
   MENU = 'MENU',
@@ -21,7 +22,8 @@ export enum ObjectType {
   LETTER = 'LETTER',
   SHOP_PORTAL = 'SHOP_PORTAL',
   ALIEN = 'ALIEN',
-  MISSILE = 'MISSILE'
+  MISSILE = 'MISSILE',
+  RAMP = 'RAMP'
 }
 
 export interface GameObject {
@@ -174,6 +176,7 @@ export type AvatarStyleId =
 export interface AvatarDefinition {
   id: AvatarStyleId;
   name: string;
+  carName: string;
   styleTag: string;
   description: string;
   cost: number;
@@ -189,8 +192,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'cyber_runner',
     name: 'Centinela Cian',
+    carName: 'Interceptor Cian',
     styleTag: 'Unidad Táctica',
-    description: 'Armadura ligera con propulsores gemelos y visor panorámico de neón.',
+    description: 'Armadura ligera con propulsores gemelos y bólido monoplaza aerodinámico.',
     cost: 0,
     primaryColor: '#00aaff',
     secondaryColor: '#101828',
@@ -202,8 +206,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'crimson_samurai',
     name: 'Ronin Carmesí',
+    carName: 'Katana GT',
     styleTag: 'Filo Cibernético',
-    description: 'Hombreras laminadas, yelmo kabuto con cuernos y sable de plasma dorsal.',
+    description: 'Hombreras laminadas y cupé de derrape con alerón doble y filo dorsal.',
     cost: 150,
     primaryColor: '#dc2626',
     secondaryColor: '#18181b',
@@ -215,8 +220,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'volt_phantom',
     name: 'Espectro Voltio',
+    carName: 'Espectro Mach-V',
     styleTag: 'Sigilo Supersónico',
-    description: 'Chasis angular de carbono con aletas energéticas flotantes de alta frecuencia.',
+    description: 'Chasis angular de carbono con aletas delta y cuña furtiva de alto voltaje.',
     cost: 300,
     primaryColor: '#1e293b',
     secondaryColor: '#090d16',
@@ -228,8 +234,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'solar_titan',
     name: 'Titán Solar',
+    carName: 'Coloso V12',
     styleTag: 'Blindaje Pesado',
-    description: 'Reactor pectoral de fusión, cañones de hombro y aleación de titanio dorado.',
+    description: 'Reactor pectoral de fusión y muscle-car blindado con turbinas cuádruples.',
     cost: 500,
     primaryColor: '#f59e0b',
     secondaryColor: '#292524',
@@ -241,8 +248,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'void_mage',
     name: 'Oráculo del Vacío',
+    carName: 'Éter Mag-Lev',
     styleTag: 'Arcano Gravitacional',
-    description: 'Manto geométrico levitante con cristales orbitales y corona espectral.',
+    description: 'Manto geométrico levitante y deslizador antigravedad con cristales orbitales.',
     cost: 800,
     primaryColor: '#7c3aed',
     secondaryColor: '#0f0720',
@@ -254,8 +262,9 @@ export const AVATAR_CATALOG: AvatarDefinition[] = [
   {
     id: 'quantum_dragon',
     name: 'Fénix Cuántico',
+    carName: 'Dragón Apex',
     styleTag: 'Élite Legendaria',
-    description: 'Alas delta aerodinámicas, cresta dracónica y propulsión de plasma prismático.',
+    description: 'Alas delta aerodinámicas e hiperprototipo prismático de propulsión cuántica.',
     cost: 1200,
     primaryColor: '#f8fafc',
     secondaryColor: '#312e81',
@@ -281,6 +290,8 @@ export interface PlayerState {
   hasDoubleJump: boolean;
   hasImmortality: boolean;
   isImmortalityActive: boolean;
+  turboCharge: number; // 0 - 100 for Racing Mode
+  isTurboActive: boolean;
   isEliminated: boolean;
 }
 

@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import {
   AVATAR_CATALOG,
   AvatarStyleId,
+  GameMode,
   GameStatus,
   MAX_LEVEL,
   PlayerCount,
@@ -84,7 +85,7 @@ function writeSavedProgress(data: SavedProgress) {
   }
 }
 
-function createInitialPlayerState(id: PlayerId): PlayerState {
+function createInitialPlayerState(id: PlayerId, mode: GameMode): PlayerState {
   return {
     id,
     score: 0,
@@ -96,6 +97,8 @@ function createInitialPlayerState(id: PlayerId): PlayerState {
     hasDoubleJump: false,
     hasImmortality: false,
     isImmortalityActive: false,
+    turboCharge: mode === 'racing' ? 60 : 0,
+    isTurboActive: false,
     isEliminated: false,
   };
 }
@@ -105,11 +108,20 @@ const immortalityTimers: Record<PlayerId, ReturnType<typeof setTimeout> | null> 
   p2: null,
 };
 
-function clearImmortalityTimers() {
+const turboTimers: Record<PlayerId, ReturnType<typeof setTimeout> | null> = {
+  p1: null,
+  p2: null,
+};
+
+function clearActionTimers() {
   (['p1', 'p2'] as PlayerId[]).forEach((pid) => {
     if (immortalityTimers[pid]) {
       clearTimeout(immortalityTimers[pid]!);
       immortalityTimers[pid] = null;
+    }
+    if (turboTimers[pid]) {
+      clearTimeout(turboTimers[pid]!);
+      turboTimers[pid] = null;
     }
   });
 }
@@ -117,6 +129,7 @@ function clearImmortalityTimers() {
 interface GameState {
   status: GameStatus;
   previousMenuStatus: GameStatus;
+  gameMode: GameMode;
   playerCount: PlayerCount;
   players: Record<PlayerId, PlayerState>;
   speed: number;
@@ -135,6 +148,7 @@ interface GameState {
   totalRuns: number;
 
   // Actions
+  setGameMode: (mode: GameMode) => void;
   setPlayerCount: (count: PlayerCount) => void;
   startGame: () => void;
   restartGame: () => void;
@@ -142,6 +156,7 @@ interface GameState {
   takeDamage: (playerId: PlayerId) => void;
   collectGem: (playerId: PlayerId, value: number) => void;
   collectLetter: (playerId: PlayerId, index: number) => void;
+  triggerRampBoost: (playerId: PlayerId) => void;
   setStatus: (status: GameStatus) => void;
   setDistance: (dist: number) => void;
 
@@ -155,6 +170,7 @@ interface GameState {
   openShop: () => void;
   closeShop: () => void;
   activateImmortality: (playerId: PlayerId) => void;
+  activateTurbo: (playerId: PlayerId) => boolean;
 
   // Avatar Shop Actions
   openAvatarShop: () => void;
@@ -180,10 +196,11 @@ function syncSaveFromState(state: GameState) {
 export const useStore = create<GameState>((set, get) => ({
   status: GameStatus.MENU,
   previousMenuStatus: GameStatus.MENU,
+  gameMode: 'runner',
   playerCount: 1,
   players: {
-    p1: createInitialPlayerState('p1'),
-    p2: createInitialPlayerState('p2'),
+    p1: createInitialPlayerState('p1', 'runner'),
+    p2: createInitialPlayerState('p2', 'runner'),
   },
   speed: 0,
   collectedLetters: [],
@@ -199,21 +216,24 @@ export const useStore = create<GameState>((set, get) => ({
   highScore: initialSave.highScore,
   totalRuns: initialSave.totalRuns,
 
+  setGameMode: (mode) => set({ gameMode: mode }),
+
   setPlayerCount: (count) => set({ playerCount: count }),
 
   startGame: () => {
-    clearImmortalityTimers();
-    const { playerCount, totalRuns } = get();
+    clearActionTimers();
+    const { playerCount, totalRuns, gameMode } = get();
     const levelCfg = getLevelConfig(1);
     const nextTotalRuns = totalRuns + 1;
+    const modeSpeedFactor = gameMode === 'racing' ? 1.15 : 1.0;
 
     set({
       status: GameStatus.PLAYING,
       players: {
-        p1: createInitialPlayerState('p1'),
-        p2: createInitialPlayerState('p2'),
+        p1: createInitialPlayerState('p1', gameMode),
+        p2: createInitialPlayerState('p2', gameMode),
       },
-      speed: RUN_SPEED_BASE * levelCfg.speedMultiplier,
+      speed: RUN_SPEED_BASE * levelCfg.speedMultiplier * modeSpeedFactor,
       collectedLetters: [],
       level: 1,
       laneCount: playerCount === 2 ? levelCfg.lanes2P : levelCfg.lanes1P,
@@ -228,7 +248,7 @@ export const useStore = create<GameState>((set, get) => ({
   },
 
   returnToMenu: () => {
-    clearImmortalityTimers();
+    clearActionTimers();
     set({
       status: GameStatus.MENU,
       speed: 0,
@@ -238,7 +258,7 @@ export const useStore = create<GameState>((set, get) => ({
   takeDamage: (playerId) => {
     const { players, playerCount, level, highScore, highestLevel } = get();
     const target = players[playerId];
-    if (!target || target.isEliminated || target.isImmortalityActive) return;
+    if (!target || target.isEliminated || target.isImmortalityActive || target.isTurboActive) return;
 
     const nextLives = Math.max(0, target.lives - 1);
     const isNowEliminated = nextLives === 0;
@@ -276,12 +296,13 @@ export const useStore = create<GameState>((set, get) => ({
   },
 
   collectGem: (playerId, value) => {
-    const { players, coins, highScore, playerCount } = get();
+    const { players, coins, highScore, playerCount, gameMode } = get();
     const target = players[playerId];
     if (!target || target.isEliminated) return;
 
-    const coinReward = Math.max(5, Math.round(value / 5)); // 50pt gem -> 10 coins, 100pt -> 20 coins
+    const coinReward = Math.max(5, Math.round(value / 5));
     const nextScore = target.score + value;
+    const turboAdd = gameMode === 'racing' ? 20 : 0;
 
     const updatedPlayers: Record<PlayerId, PlayerState> = {
       ...players,
@@ -290,6 +311,7 @@ export const useStore = create<GameState>((set, get) => ({
         score: nextScore,
         coinsEarned: target.coinsEarned + coinReward,
         gemsCollected: target.gemsCollected + 1,
+        turboCharge: Math.min(100, target.turboCharge + turboAdd),
       },
     };
 
@@ -306,10 +328,38 @@ export const useStore = create<GameState>((set, get) => ({
     syncSaveFromState(get());
   },
 
+  triggerRampBoost: (playerId) => {
+    const { players, coins, highScore, playerCount } = get();
+    const target = players[playerId];
+    if (!target || target.isEliminated) return;
+
+    const updatedPlayers: Record<PlayerId, PlayerState> = {
+      ...players,
+      [playerId]: {
+        ...target,
+        score: target.score + 100,
+        coinsEarned: target.coinsEarned + 5,
+        turboCharge: Math.min(100, target.turboCharge + 25),
+      },
+    };
+
+    const bestRunScore =
+      playerCount === 2
+        ? Math.max(updatedPlayers.p1.score, updatedPlayers.p2.score)
+        : updatedPlayers.p1.score;
+
+    set({
+      players: updatedPlayers,
+      coins: coins + 5,
+      highScore: Math.max(highScore, bestRunScore),
+    });
+    syncSaveFromState(get());
+  },
+
   setDistance: (dist) => set({ distance: dist }),
 
   collectLetter: (playerId, index) => {
-    const { collectedLetters, level, speed, players, coins, highScore, highestLevel, playerCount } = get();
+    const { collectedLetters, level, speed, players, coins, highScore, highestLevel, playerCount, gameMode } = get();
     const levelCfg = getLevelConfig(level);
     const targetPlayer = players[playerId];
     if (!targetPlayer || targetPlayer.isEliminated) return;
@@ -319,9 +369,9 @@ export const useStore = create<GameState>((set, get) => ({
       const letterPoints = 200;
       const letterCoins = 25;
 
-      // Smooth speed ramp per letter
       const speedIncrease = RUN_SPEED_BASE * 0.04;
       const nextSpeed = speed + speedIncrease;
+      const turboAdd = gameMode === 'racing' ? 30 : 0;
 
       const updatedPlayers: Record<PlayerId, PlayerState> = {
         ...players,
@@ -330,6 +380,7 @@ export const useStore = create<GameState>((set, get) => ({
           score: targetPlayer.score + letterPoints,
           coinsEarned: targetPlayer.coinsEarned + letterCoins,
           lettersCollected: targetPlayer.lettersCollected + 1,
+          turboCharge: Math.min(100, targetPlayer.turboCharge + turboAdd),
         },
       };
 
@@ -347,12 +398,10 @@ export const useStore = create<GameState>((set, get) => ({
       });
       syncSaveFromState(get());
 
-      // Check if full word collected for current level
       if (newLetters.length >= levelCfg.word.length) {
         if (level < MAX_LEVEL) {
           get().advanceLevel();
         } else {
-          // Final Victory! Award completion bonus
           const stateAfter = get();
           const finalPlayers = { ...stateAfter.players };
           let victoryCoins = 0;
@@ -389,12 +438,13 @@ export const useStore = create<GameState>((set, get) => ({
   },
 
   advanceLevel: () => {
-    const { level, speed, playerCount, players, coins, highestLevel, highScore } = get();
+    const { level, speed, playerCount, players, coins, highestLevel, highScore, gameMode } = get();
     const nextLevel = Math.min(level + 1, MAX_LEVEL);
     const nextCfg = getLevelConfig(nextLevel);
+    const modeSpeedFactor = gameMode === 'racing' ? 1.15 : 1.0;
 
     const nextLaneCount = playerCount === 2 ? nextCfg.lanes2P : nextCfg.lanes1P;
-    const minLevelSpeed = RUN_SPEED_BASE * nextCfg.speedMultiplier;
+    const minLevelSpeed = RUN_SPEED_BASE * nextCfg.speedMultiplier * modeSpeedFactor;
     const newSpeed = Math.max(speed + RUN_SPEED_BASE * 0.12, minLevelSpeed);
 
     let bonusCoinsTotal = 0;
@@ -408,14 +458,15 @@ export const useStore = create<GameState>((set, get) => ({
           ...p,
           score: p.score + 500,
           coinsEarned: p.coinsEarned + 100,
+          turboCharge: gameMode === 'racing' ? Math.max(p.turboCharge, 60) : p.turboCharge,
         };
         bonusCoinsTotal += 100;
       } else {
-        // In 2P mode, revive fallen partner with 1 heart on level advance so both continue
         updatedPlayers[pid] = {
           ...p,
           lives: 1,
           isEliminated: false,
+          turboCharge: gameMode === 'racing' ? 60 : 0,
         };
       }
     });
@@ -448,7 +499,7 @@ export const useStore = create<GameState>((set, get) => ({
     const target = players[playerId];
     if (!target || target.score < cost) return false;
 
-    let updated = { ...target, score: target.score - cost };
+    const updated = { ...target, score: target.score - cost };
 
     switch (type) {
       case 'DOUBLE_JUMP':
@@ -512,6 +563,45 @@ export const useStore = create<GameState>((set, get) => ({
       });
       immortalityTimers[playerId] = null;
     }, 5000);
+  },
+
+  activateTurbo: (playerId) => {
+    const { players, gameMode } = get();
+    if (gameMode !== 'racing') return false;
+    const target = players[playerId];
+    if (!target || target.isEliminated || target.isTurboActive || target.turboCharge < 30) {
+      return false;
+    }
+
+    set({
+      players: {
+        ...players,
+        [playerId]: {
+          ...target,
+          isTurboActive: true,
+          turboCharge: 0,
+        },
+      },
+    });
+
+    if (turboTimers[playerId]) {
+      clearTimeout(turboTimers[playerId]!);
+    }
+
+    const durationMs = target.hasImmortality ? 5000 : 3500;
+    turboTimers[playerId] = setTimeout(() => {
+      const current = get().players[playerId];
+      if (!current) return;
+      set({
+        players: {
+          ...get().players,
+          [playerId]: { ...current, isTurboActive: false },
+        },
+      });
+      turboTimers[playerId] = null;
+    }, durationMs);
+
+    return true;
   },
 
   openAvatarShop: () => {
